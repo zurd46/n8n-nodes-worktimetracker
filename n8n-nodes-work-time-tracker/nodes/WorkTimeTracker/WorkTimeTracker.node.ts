@@ -1,4 +1,6 @@
 import {
+	IExecuteFunctions,
+	INodeExecutionData,
 	INodeType,
 	INodeTypeDescription,
 	IWebhookFunctions,
@@ -14,8 +16,18 @@ interface ITimestamp {
 	milliseconds: number;
 }
 
+interface IWorkTimeEntry extends IDataObject {
+	start: string;
+	stop: string;
+	duration_seconds: number;
+	duration_human: string;
+	timezone: string;
+	timestamp: number;
+}
+
 interface IWorkTimeData {
 	startTimestamp?: ITimestamp;
+	sessions?: IWorkTimeEntry[];
 }
 
 interface IWorkTimeSummary extends IDataObject {
@@ -33,11 +45,11 @@ export class WorkTimeTracker implements INodeType {
 		icon: 'file:workTimeTracker.svg',
 		group: ['trigger'],
 		version: 1,
-		description: 'Track work time with start/stop triggers and automatic duration calculation',
+		description: 'Track work time with start/stop triggers and view total work time summary',
 		defaults: {
 			name: 'WorkTimeTracker',
 		},
-		inputs: [],
+		inputs: ['main'],
 		outputs: ['main'],
 		webhooks: [
 			{
@@ -49,6 +61,28 @@ export class WorkTimeTracker implements INodeType {
 		],
 		properties: [
 			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Get Summary',
+						value: 'getSummary',
+						description: 'Get total work time summary from all recorded sessions',
+						action: 'Get work time summary',
+					},
+					{
+						name: 'Clear All Sessions',
+						value: 'clearSessions',
+						description: 'Clear all stored work time sessions',
+						action: 'Clear all sessions',
+					},
+				],
+				default: 'getSummary',
+				description: 'Operation to perform',
+			},
+			{
 				displayName: 'Timezone',
 				name: 'timezone',
 				type: 'string',
@@ -57,11 +91,57 @@ export class WorkTimeTracker implements INodeType {
 				description: 'Timezone for timestamp formatting (e.g., Europe/Zurich, America/New_York)',
 			},
 			{
+				displayName: 'Time Range',
+				name: 'timeRange',
+				type: 'options',
+				displayOptions: {
+					show: {
+						operation: ['getSummary'],
+					},
+				},
+				options: [
+					{
+						name: 'All Time',
+						value: 'all',
+						description: 'Include all recorded sessions',
+					},
+					{
+						name: 'Today',
+						value: 'today',
+						description: "Only today's sessions",
+					},
+					{
+						name: 'This Week',
+						value: 'week',
+						description: 'Sessions from this week',
+					},
+					{
+						name: 'This Month',
+						value: 'month',
+						description: 'Sessions from this month',
+					},
+				],
+				default: 'all',
+				description: 'Time range to include in summary',
+			},
+			{
+				displayName: 'Include Session Details',
+				name: 'includeDetails',
+				type: 'boolean',
+				displayOptions: {
+					show: {
+						operation: ['getSummary'],
+					},
+				},
+				default: true,
+				description: 'Whether to include individual session details in output',
+			},
+			{
 				displayName: 'Enable Logging',
 				name: 'enableLogging',
 				type: 'boolean',
 				default: true,
-				description: 'Whether to log start/stop events to console',
+				description: 'Whether to log start/stop events to console (for webhook mode)',
 			},
 			{
 				displayName: 'Select Output',
@@ -85,10 +165,97 @@ export class WorkTimeTracker implements INodeType {
 					},
 				] as INodePropertyOptions[],
 				default: 'jsonSummary',
-				description: 'What type of output to return',
+				description: 'What type of output to return (for webhook mode)',
 			},
 		],
 	};
+
+	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
+		const operation = this.getNodeParameter('operation', 0) as string;
+		const timezone = this.getNodeParameter('timezone', 0) as string;
+
+		// Get workflow static data
+		const staticData = this.getWorkflowStaticData('global') as IWorkTimeData;
+
+		if (!staticData.sessions) {
+			staticData.sessions = [];
+		}
+
+		if (operation === 'clearSessions') {
+			const sessionCount = staticData.sessions.length;
+			staticData.sessions = [];
+
+			return [
+				[
+					{
+						json: {
+							success: true,
+							message: `Cleared ${sessionCount} sessions`,
+							cleared_sessions: sessionCount,
+							timestamp: DateTime.now().setZone(timezone).toISO(),
+						},
+					},
+				],
+			];
+		}
+
+		// getSummary operation
+		const timeRange = this.getNodeParameter('timeRange', 0) as string;
+		const includeDetails = this.getNodeParameter('includeDetails', 0) as boolean;
+
+		// Filter sessions by time range
+		const filteredSessions = filterSessionsByTimeRange(
+			staticData.sessions,
+			timeRange,
+			timezone,
+		);
+
+		// Calculate summary
+		const totalSessions = filteredSessions.length;
+		const totalDurationSeconds = filteredSessions.reduce(
+			(sum, entry) => sum + entry.duration_seconds,
+			0,
+		);
+		const averageDurationSeconds =
+			totalSessions > 0 ? totalDurationSeconds / totalSessions : 0;
+
+		let earliestStart = '';
+		let latestStop = '';
+		let dateRange = '';
+
+		if (filteredSessions.length > 0) {
+			const sortedByStart = [...filteredSessions].sort((a, b) => a.timestamp - b.timestamp);
+			earliestStart = sortedByStart[0].start;
+
+			const sortedByStop = [...filteredSessions].sort((a, b) => {
+				return (
+					DateTime.fromISO(a.stop).toMillis() - DateTime.fromISO(b.stop).toMillis()
+				);
+			});
+			latestStop = sortedByStop[sortedByStop.length - 1].stop;
+
+			const startDate = DateTime.fromISO(earliestStart, { zone: timezone });
+			const endDate = DateTime.fromISO(latestStop, { zone: timezone });
+			dateRange = `${startDate.toFormat('yyyy-MM-dd')} to ${endDate.toFormat('yyyy-MM-dd')}`;
+		}
+
+		const summary: IDataObject = {
+			total_sessions: totalSessions,
+			total_duration_seconds: parseFloat(totalDurationSeconds.toFixed(2)),
+			total_duration_human: formatDuration(totalDurationSeconds),
+			average_duration_seconds: parseFloat(averageDurationSeconds.toFixed(2)),
+			average_duration_human: formatDuration(averageDurationSeconds),
+			earliest_start: earliestStart,
+			latest_stop: latestStop,
+			date_range: dateRange,
+			sessions: includeDetails ? filteredSessions : [],
+			summary_generated_at: DateTime.now().setZone(timezone).toISO(),
+			timezone,
+			time_range_filter: timeRange,
+		};
+
+		return [[{ json: summary }]];
+	}
 
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
 		const timezone = this.getNodeParameter('timezone', 0) as string;
@@ -117,10 +284,7 @@ export class WorkTimeTracker implements INodeType {
 						{
 							json: {
 								error: 'Invalid endpoint. Use /worktime/start or /worktime/stop',
-								validEndpoints: [
-									'/worktime/start',
-									'/worktime/stop',
-								],
+								validEndpoints: ['/worktime/start', '/worktime/stop'],
 							},
 						},
 					],
@@ -128,6 +292,38 @@ export class WorkTimeTracker implements INodeType {
 			};
 		}
 	}
+}
+
+function filterSessionsByTimeRange(
+	sessions: IWorkTimeEntry[],
+	timeRange: string,
+	timezone: string,
+): IWorkTimeEntry[] {
+	if (timeRange === 'all') {
+		return sessions;
+	}
+
+	const now = DateTime.now().setZone(timezone);
+	let filterDate: DateTime;
+
+	switch (timeRange) {
+		case 'today':
+			filterDate = now.startOf('day');
+			break;
+		case 'week':
+			filterDate = now.startOf('week');
+			break;
+		case 'month':
+			filterDate = now.startOf('month');
+			break;
+		default:
+			return sessions;
+	}
+
+	return sessions.filter((session) => {
+		const sessionDate = DateTime.fromISO(session.start, { zone: timezone });
+		return sessionDate >= filterDate;
+	});
 }
 
 function handleStart(
@@ -209,7 +405,9 @@ function handleStop(
 
 	if (enableLogging) {
 		console.log(`[WorkTimeTracker] Stop: ${stopTimestamp.formatted}`);
-		console.log(`[WorkTimeTracker] Duration: ${durationHuman} (${durationSeconds.toFixed(2)}s)`);
+		console.log(
+			`[WorkTimeTracker] Duration: ${durationHuman} (${durationSeconds.toFixed(2)}s)`,
+		);
 	}
 
 	const summary: IWorkTimeSummary = {
@@ -219,6 +417,22 @@ function handleStop(
 		duration_human: durationHuman,
 		timezone,
 	};
+
+	// Save session to persistent storage for WorkTimeSummary node
+	if (!staticData.sessions) {
+		staticData.sessions = [];
+	}
+
+	const sessionEntry: IWorkTimeEntry = {
+		start: startTimestamp.formatted,
+		stop: stopTimestamp.formatted,
+		duration_seconds: parseFloat(durationSeconds.toFixed(2)),
+		duration_human: durationHuman,
+		timezone,
+		timestamp: startTimestamp.milliseconds,
+	};
+
+	staticData.sessions.push(sessionEntry);
 
 	// Save to internal storage (simulated as additional output data)
 	saveWorkTimeLog(summary);
@@ -244,7 +458,10 @@ function handleStop(
 		workflowData: [
 			[
 				{
-					json: { status: 'stopped', message: 'Timer stopped (no output in startOnly mode)' },
+					json: {
+						status: 'stopped',
+						message: 'Timer stopped (no output in startOnly mode)',
+					},
 				},
 			],
 		],
@@ -291,7 +508,10 @@ function saveWorkTimeLog(summary: IWorkTimeSummary): void {
 	// For this implementation, we log to console as a simulation
 	// In production, this would integrate with n8n's database methods
 
-	console.log('[WorkTimeTracker] Saving to work_time_logs:', JSON.stringify(summary, null, 2));
+	console.log(
+		'[WorkTimeTracker] Saving to work_time_logs:',
+		JSON.stringify(summary, null, 2),
+	);
 
 	// Note: n8n doesn't expose insertRows() directly in webhook nodes
 	// This would typically be handled by:
