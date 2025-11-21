@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="clockGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#4A90E2;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#357ABD;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Clock face background -->
+  <circle cx="32" cy="32" r="28" fill="url(#clockGradient)" stroke="#2C5F8D" stroke-width="2"/>
+
+  <!-- Clock face inner circle -->
+  <circle cx="32" cy="32" r="24" fill="none" stroke="#FFFFFF" stroke-width="1.5" opacity="0.3"/>
+
+  <!-- Hour markers -->
+  <circle cx="32" cy="12" r="1.5" fill="#FFFFFF"/>
+  <circle cx="48" cy="20" r="1.5" fill="#FFFFFF"/>
+  <circle cx="52" cy="32" r="1.5" fill="#FFFFFF"/>
+  <circle cx="48" cy="44" r="1.5" fill="#FFFFFF"/>
+  <circle cx="32" cy="52" r="1.5" fill="#FFFFFF"/>
+  <circle cx="16" cy="44" r="1.5" fill="#FFFFFF"/>
+  <circle cx="12" cy="32" r="1.5" fill="#FFFFFF"/>
+  <circle cx="16" cy="20" r="1.5" fill="#FFFFFF"/>
+
+  <!-- Hour hand (pointing to 10) -->
+  <line x1="32" y1="32" x2="24" y2="20" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Minute hand (pointing to 2) -->
+  <line x1="32" y1="32" x2="42" y2="18" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Center dot -->
+  <circle cx="32" cy="32" r="2.5" fill="#FFFFFF"/>
+
+  <!-- Play/Start triangle (bottom right) -->
+  <path d="M 46 48 L 52 51 L 46 54 Z" fill="#4CAF50" stroke="#2E7D32" stroke-width="1"/>
+
+  <!-- Stop square (bottom left) -->
+  <rect x="12" y="48" width="6" height="6" fill="#F44336" stroke="#C62828" stroke-width="1"/>
+</svg>
