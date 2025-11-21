@@ -1,6 +1,6 @@
 {
   "name": "@zurdai/n8n-nodes-worktimetracker",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "n8n community node for tracking work time with start/stop triggers and persistent storage",
   "keywords": [
     "n8n",
@@ -36,7 +36,8 @@
     "n8nNodesApiVersion": 1,
     "credentials": [],
     "nodes": [
-      "dist/nodes/WorkTimeTracker/WorkTimeTracker.node.js"
+      "dist/nodes/WorkTimeTracker/WorkTimeTracker.node.js",
+      "dist/nodes/WorkTimeSessions/WorkTimeSessions.node.js"
     ]
   },
   "devDependencies": {
