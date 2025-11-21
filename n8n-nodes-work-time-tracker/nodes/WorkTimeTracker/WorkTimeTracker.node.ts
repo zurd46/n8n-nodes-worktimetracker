@@ -48,7 +48,6 @@ export class WorkTimeTracker implements INodeType {
 				httpMethod: 'GET',
 				responseMode: 'onReceived',
 				path: 'worktime',
-				isFullPath: true,
 			},
 		],
 		properties: [
@@ -81,10 +80,11 @@ export class WorkTimeTracker implements INodeType {
 
 		const req = this.getRequestObject();
 		const path = req.path as string;
+		const query = req.query as { action?: string };
 
-		// Determine if this is start or stop based on URL path
-		const isStart = path.includes('/start');
-		const isStop = path.includes('/stop');
+		// Determine if this is start or stop based on URL path OR query parameter
+		const isStart = path.includes('/start') || query.action === 'start';
+		const isStop = path.includes('/stop') || query.action === 'stop';
 
 		// Get workflow static data for persistent storage
 		const staticData = this.getWorkflowStaticData('global') as IWorkTimeData;
@@ -94,14 +94,19 @@ export class WorkTimeTracker implements INodeType {
 		} else if (isStop) {
 			return handleStop(staticData, timezone, enableLogging);
 		} else {
-			// Default endpoint without /start or /stop
+			// Default endpoint without action
 			return {
 				workflowData: [
 					[
 						{
 							json: {
-								error: 'Invalid endpoint. Use /worktime/start or /worktime/stop',
-								validEndpoints: ['/worktime/start', '/worktime/stop'],
+								error: 'Invalid endpoint. Use /worktime/start, /worktime/stop or add ?action=start or ?action=stop',
+								validEndpoints: [
+									'/worktime/start',
+									'/worktime/stop',
+									'/worktime?action=start',
+									'/worktime?action=stop',
+								],
 							},
 						},
 					],

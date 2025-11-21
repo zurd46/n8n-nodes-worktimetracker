@@ -12,7 +12,9 @@
       "Bash(copy:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(git push)"
+      "Bash(git push)",
+      "Bash(npm version:*)",
+      "Bash(git push:*)"
     ],
     "deny": [],
     "ask": []
