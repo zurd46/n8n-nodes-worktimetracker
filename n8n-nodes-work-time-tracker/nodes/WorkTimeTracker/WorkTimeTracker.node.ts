@@ -48,6 +48,7 @@ export class WorkTimeTracker implements INodeType {
 				httpMethod: 'GET',
 				responseMode: 'onReceived',
 				path: 'worktime',
+				isFullPath: true,
 			},
 		],
 		properties: [

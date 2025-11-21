@@ -8,7 +8,11 @@
       "Bash(npm install:*)",
       "Bash(npm whoami:*)",
       "Bash(npm publish:*)",
-      "Bash(npm view:*)"
+      "Bash(npm view:*)",
+      "Bash(copy:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push)"
     ],
     "deny": [],
     "ask": []

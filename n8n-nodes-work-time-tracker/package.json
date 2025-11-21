@@ -1,6 +1,6 @@
 {
   "name": "@zurdai/n8n-nodes-worktimetracker",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "n8n community node for tracking work time with start/stop triggers and persistent storage",
   "keywords": [
     "n8n",
