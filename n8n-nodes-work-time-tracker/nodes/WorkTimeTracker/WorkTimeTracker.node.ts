@@ -5,7 +5,6 @@ import {
 	INodeTypeDescription,
 	IWebhookFunctions,
 	IWebhookResponseData,
-	INodePropertyOptions,
 	IDataObject,
 } from 'n8n-workflow';
 import { DateTime } from 'luxon';
@@ -30,14 +29,6 @@ interface IWorkTimeData {
 	sessions?: IWorkTimeEntry[];
 }
 
-interface IWorkTimeSummary extends IDataObject {
-	start: string;
-	stop: string;
-	duration_seconds: number;
-	duration_human: string;
-	timezone: string;
-}
-
 export class WorkTimeTracker implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'WorkTimeTracker',
@@ -45,7 +36,7 @@ export class WorkTimeTracker implements INodeType {
 		icon: 'file:workTimeTracker.svg',
 		group: ['trigger'],
 		version: 1,
-		description: 'Track work time with start/stop webhook triggers and summarize all work sessions',
+		description: 'Track work time with start/stop webhook triggers and summarize work sessions',
 		defaults: {
 			name: 'WorkTimeTracker',
 		},
@@ -61,21 +52,6 @@ export class WorkTimeTracker implements INodeType {
 		],
 		properties: [
 			{
-				displayName: 'Resource',
-				name: 'resource',
-				type: 'options',
-				noDataExpression: true,
-				options: [
-					{
-						name: 'Arbeitszeiten Zusammenfassen',
-						value: 'summary',
-						description: 'Alle Arbeitszeiten als JSON ausgeben',
-					},
-				],
-				default: 'summary',
-				description: 'Aktion auswählen',
-			},
-			{
 				displayName: 'Timezone',
 				name: 'timezone',
 				type: 'string',
@@ -84,14 +60,16 @@ export class WorkTimeTracker implements INodeType {
 				description: 'Timezone for timestamp formatting (e.g., Europe/Zurich, America/New_York)',
 			},
 			{
+				displayName: 'Enable Logging',
+				name: 'enableLogging',
+				type: 'boolean',
+				default: true,
+				description: 'Console Logging aktivieren (nur für Webhook Trigger)',
+			},
+			{
 				displayName: 'Time Range',
 				name: 'timeRange',
 				type: 'options',
-				displayOptions: {
-					show: {
-						resource: ['summary'],
-					},
-				},
 				options: [
 					{
 						name: 'Alle',
@@ -121,64 +99,8 @@ export class WorkTimeTracker implements INodeType {
 				displayName: 'Include Session Details',
 				name: 'includeDetails',
 				type: 'boolean',
-				displayOptions: {
-					show: {
-						resource: ['summary'],
-					},
-				},
 				default: true,
-				description: 'Einzelne Sessions im Output anzeigen',
-			},
-			{
-				displayName: 'Save to Data Table',
-				name: 'saveToDataTable',
-				type: 'boolean',
-				default: false,
-				description: 'Automatisch in n8n Data Table speichern (nur für Webhooks)',
-			},
-			{
-				displayName: 'Table Name',
-				name: 'tableName',
-				type: 'string',
-				default: 'work_time_logs',
-				required: true,
-				displayOptions: {
-					show: {
-						saveToDataTable: [true],
-					},
-				},
-				description: 'Name der Data Table',
-			},
-			{
-				displayName: 'Enable Logging',
-				name: 'enableLogging',
-				type: 'boolean',
-				default: true,
-				description: 'Console Logging aktivieren',
-			},
-			{
-				displayName: 'Select Output',
-				name: 'outputMode',
-				type: 'options',
-				options: [
-					{
-						name: 'Start Only',
-						value: 'startOnly',
-						description: 'Nur bei Start ausgeben',
-					},
-					{
-						name: 'Stop Only',
-						value: 'stopOnly',
-						description: 'Nur bei Stop ausgeben',
-					},
-					{
-						name: 'JSON Summary',
-						value: 'jsonSummary',
-						description: 'Vollständige JSON Zusammenfassung bei Stop',
-					},
-				] as INodePropertyOptions[],
-				default: 'jsonSummary',
-				description: 'Output Modus für Webhooks',
+				description: 'Einzelne Sessions im Output anzeigen (nur für manuelle Ausführung)',
 			},
 		],
 	};
@@ -252,9 +174,6 @@ export class WorkTimeTracker implements INodeType {
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
 		const timezone = this.getNodeParameter('timezone', 0) as string;
 		const enableLogging = this.getNodeParameter('enableLogging', 0) as boolean;
-		const outputMode = this.getNodeParameter('outputMode', 0) as string;
-		const saveToDataTable = this.getNodeParameter('saveToDataTable', 0) as boolean;
-		const tableName = saveToDataTable ? (this.getNodeParameter('tableName', 0) as string) : '';
 
 		const req = this.getRequestObject();
 		const path = req.path as string;
@@ -267,9 +186,9 @@ export class WorkTimeTracker implements INodeType {
 		const staticData = this.getWorkflowStaticData('global') as IWorkTimeData;
 
 		if (isStart) {
-			return handleStart(staticData, timezone, enableLogging, outputMode);
+			return handleStart(staticData, timezone, enableLogging);
 		} else if (isStop) {
-			return handleStop(staticData, timezone, enableLogging, outputMode, saveToDataTable, tableName);
+			return handleStop(staticData, timezone, enableLogging);
 		} else {
 			// Default endpoint without /start or /stop
 			return {
@@ -324,9 +243,9 @@ function handleStart(
 	staticData: IWorkTimeData,
 	timezone: string,
 	enableLogging: boolean,
-	outputMode: string,
 ): IWebhookResponseData {
 	const timestamp = createTimestamp(timezone);
+	const now = DateTime.now().setZone(timezone);
 
 	// Store start timestamp in static data
 	staticData.startTimestamp = timestamp;
@@ -337,30 +256,18 @@ function handleStart(
 
 	const responseData: IDataObject = {
 		action: 'start',
+		date: now.toFormat('dd.MM.yyyy'),
+		time: now.toFormat('HH:mm:ss'),
 		timestamp: timestamp.formatted,
 		iso: timestamp.iso,
 		timezone,
 	};
 
-	// Only output if mode is startOnly or jsonSummary
-	if (outputMode === 'startOnly' || outputMode === 'jsonSummary') {
-		return {
-			workflowData: [
-				[
-					{
-						json: responseData,
-					},
-				],
-			],
-		};
-	}
-
-	// For stopOnly mode, return empty response but still process
 	return {
 		workflowData: [
 			[
 				{
-					json: { status: 'started', message: 'Timer started (no output in stopOnly mode)' },
+					json: responseData,
 				},
 			],
 		],
@@ -371,11 +278,9 @@ function handleStop(
 	staticData: IWorkTimeData,
 	timezone: string,
 	enableLogging: boolean,
-	outputMode: string,
-	saveToDataTable: boolean,
-	tableName: string,
 ): IWebhookResponseData {
 	const stopTimestamp = createTimestamp(timezone);
+	const now = DateTime.now().setZone(timezone);
 
 	if (!staticData.startTimestamp) {
 		return {
@@ -384,6 +289,9 @@ function handleStop(
 					{
 						json: {
 							error: 'No start timestamp found. Call /worktime/start first.',
+							action: 'stop',
+							date: now.toFormat('dd.MM.yyyy'),
+							time: now.toFormat('HH:mm:ss'),
 							stop: stopTimestamp.formatted,
 						},
 					},
@@ -406,9 +314,16 @@ function handleStop(
 		);
 	}
 
-	const summary: IWorkTimeSummary = {
-		start: startTimestamp.formatted,
-		stop: stopTimestamp.formatted,
+	const startDateTime = DateTime.fromMillis(startTimestamp.milliseconds, { zone: timezone });
+
+	const summary: IDataObject = {
+		action: 'stop',
+		date: now.toFormat('dd.MM.yyyy'),
+		time: now.toFormat('HH:mm:ss'),
+		start_date: startDateTime.toFormat('dd.MM.yyyy'),
+		start_time: startDateTime.toFormat('HH:mm:ss'),
+		start_timestamp: startTimestamp.formatted,
+		stop_timestamp: stopTimestamp.formatted,
 		duration_seconds: parseFloat(durationSeconds.toFixed(2)),
 		duration_human: durationHuman,
 		timezone,
@@ -430,41 +345,14 @@ function handleStop(
 
 	staticData.sessions.push(sessionEntry);
 
-	// Save to internal storage (simulated as additional output data)
-	saveWorkTimeLog(summary, saveToDataTable, tableName);
-
 	// Clear start timestamp after stop
 	delete staticData.startTimestamp;
 
-	// Prepare output data - include table metadata if saving to data table
-	const outputData: IDataObject = { ...summary };
-	if (saveToDataTable) {
-		outputData._data_table = tableName;
-		outputData._save_to_table = true;
-	}
-
-	// Output based on mode
-	if (outputMode === 'stopOnly' || outputMode === 'jsonSummary') {
-		return {
-			workflowData: [
-				[
-					{
-						json: outputData,
-					},
-				],
-			],
-		};
-	}
-
-	// For startOnly mode, return minimal response
 	return {
 		workflowData: [
 			[
 				{
-					json: {
-						status: 'stopped',
-						message: 'Timer stopped (no output in startOnly mode)',
-					},
+					json: summary,
 				},
 			],
 		],
@@ -504,33 +392,4 @@ function formatDuration(seconds: number): string {
 	}
 
 	return parts.join(' ');
-}
-
-function saveWorkTimeLog(summary: IWorkTimeSummary, saveToDataTable: boolean, tableName: string): void {
-	// In a real n8n environment, you would use the internal database helpers
-	// For this implementation, we log to console as a simulation
-	// In production, this would integrate with n8n's database methods
-
-	if (saveToDataTable) {
-		console.log(
-			`[WorkTimeTracker] Marked for saving to Data Table '${tableName}':`,
-			JSON.stringify(summary, null, 2),
-		);
-		// The data will be saved via a subsequent Data Table node in the workflow
-		// The output includes _data_table and _save_to_table metadata for this purpose
-	} else {
-		console.log(
-			'[WorkTimeTracker] Work time log created:',
-			JSON.stringify(summary, null, 2),
-		);
-	}
-
-	// Note: n8n doesn't expose insertRows() directly in webhook nodes
-	// This is handled by:
-	// 1. Adding metadata to the output (_data_table, _save_to_table)
-	// 2. Connecting this node to a Data Table node in the workflow
-	// 3. The Data Table node will read the metadata and insert the row
-
-	// The summary is already being returned in the workflowData,
-	// which can then be consumed by downstream nodes for database insertion
 }
