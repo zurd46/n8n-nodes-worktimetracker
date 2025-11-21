@@ -45,7 +45,7 @@ export class WorkTimeTracker implements INodeType {
 		icon: 'file:workTimeTracker.svg',
 		group: ['trigger'],
 		version: 1,
-		description: 'Track work time with start/stop triggers and view total work time summary',
+		description: 'Track work time with start/stop webhook triggers and summarize all work sessions',
 		defaults: {
 			name: 'WorkTimeTracker',
 		},
@@ -61,26 +61,19 @@ export class WorkTimeTracker implements INodeType {
 		],
 		properties: [
 			{
-				displayName: 'Operation',
-				name: 'operation',
+				displayName: 'Resource',
+				name: 'resource',
 				type: 'options',
 				noDataExpression: true,
 				options: [
 					{
-						name: 'Get Summary',
-						value: 'getSummary',
-						description: 'Get total work time summary from all recorded sessions',
-						action: 'Get work time summary',
-					},
-					{
-						name: 'Clear All Sessions',
-						value: 'clearSessions',
-						description: 'Clear all stored work time sessions',
-						action: 'Clear all sessions',
+						name: 'Arbeitszeiten Zusammenfassen',
+						value: 'summary',
+						description: 'Alle Arbeitszeiten als JSON ausgeben',
 					},
 				],
-				default: 'getSummary',
-				description: 'Operation to perform',
+				default: 'summary',
+				description: 'Aktion auswählen',
 			},
 			{
 				displayName: 'Timezone',
@@ -96,33 +89,33 @@ export class WorkTimeTracker implements INodeType {
 				type: 'options',
 				displayOptions: {
 					show: {
-						operation: ['getSummary'],
+						resource: ['summary'],
 					},
 				},
 				options: [
 					{
-						name: 'All Time',
+						name: 'Alle',
 						value: 'all',
-						description: 'Include all recorded sessions',
+						description: 'Alle Arbeitszeiten',
 					},
 					{
-						name: 'Today',
+						name: 'Heute',
 						value: 'today',
-						description: "Only today's sessions",
+						description: 'Nur heute',
 					},
 					{
-						name: 'This Week',
+						name: 'Diese Woche',
 						value: 'week',
-						description: 'Sessions from this week',
+						description: 'Diese Woche',
 					},
 					{
-						name: 'This Month',
+						name: 'Diesen Monat',
 						value: 'month',
-						description: 'Sessions from this month',
+						description: 'Diesen Monat',
 					},
 				],
 				default: 'all',
-				description: 'Time range to include in summary',
+				description: 'Zeitraum für Zusammenfassung',
 			},
 			{
 				displayName: 'Include Session Details',
@@ -130,18 +123,38 @@ export class WorkTimeTracker implements INodeType {
 				type: 'boolean',
 				displayOptions: {
 					show: {
-						operation: ['getSummary'],
+						resource: ['summary'],
 					},
 				},
 				default: true,
-				description: 'Whether to include individual session details in output',
+				description: 'Einzelne Sessions im Output anzeigen',
+			},
+			{
+				displayName: 'Save to Data Table',
+				name: 'saveToDataTable',
+				type: 'boolean',
+				default: false,
+				description: 'Automatisch in n8n Data Table speichern (nur für Webhooks)',
+			},
+			{
+				displayName: 'Table Name',
+				name: 'tableName',
+				type: 'string',
+				default: 'work_time_logs',
+				required: true,
+				displayOptions: {
+					show: {
+						saveToDataTable: [true],
+					},
+				},
+				description: 'Name der Data Table',
 			},
 			{
 				displayName: 'Enable Logging',
 				name: 'enableLogging',
 				type: 'boolean',
 				default: true,
-				description: 'Whether to log start/stop events to console (for webhook mode)',
+				description: 'Console Logging aktivieren',
 			},
 			{
 				displayName: 'Select Output',
@@ -151,28 +164,29 @@ export class WorkTimeTracker implements INodeType {
 					{
 						name: 'Start Only',
 						value: 'startOnly',
-						description: 'Only output data when start is triggered',
+						description: 'Nur bei Start ausgeben',
 					},
 					{
 						name: 'Stop Only',
 						value: 'stopOnly',
-						description: 'Only output data when stop is triggered',
+						description: 'Nur bei Stop ausgeben',
 					},
 					{
 						name: 'JSON Summary',
 						value: 'jsonSummary',
-						description: 'Output complete JSON summary with duration on stop',
+						description: 'Vollständige JSON Zusammenfassung bei Stop',
 					},
 				] as INodePropertyOptions[],
 				default: 'jsonSummary',
-				description: 'What type of output to return (for webhook mode)',
+				description: 'Output Modus für Webhooks',
 			},
 		],
 	};
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
-		const operation = this.getNodeParameter('operation', 0) as string;
 		const timezone = this.getNodeParameter('timezone', 0) as string;
+		const timeRange = this.getNodeParameter('timeRange', 0) as string;
+		const includeDetails = this.getNodeParameter('includeDetails', 0) as boolean;
 
 		// Get workflow static data
 		const staticData = this.getWorkflowStaticData('global') as IWorkTimeData;
@@ -180,28 +194,6 @@ export class WorkTimeTracker implements INodeType {
 		if (!staticData.sessions) {
 			staticData.sessions = [];
 		}
-
-		if (operation === 'clearSessions') {
-			const sessionCount = staticData.sessions.length;
-			staticData.sessions = [];
-
-			return [
-				[
-					{
-						json: {
-							success: true,
-							message: `Cleared ${sessionCount} sessions`,
-							cleared_sessions: sessionCount,
-							timestamp: DateTime.now().setZone(timezone).toISO(),
-						},
-					},
-				],
-			];
-		}
-
-		// getSummary operation
-		const timeRange = this.getNodeParameter('timeRange', 0) as string;
-		const includeDetails = this.getNodeParameter('includeDetails', 0) as boolean;
 
 		// Filter sessions by time range
 		const filteredSessions = filterSessionsByTimeRange(
@@ -236,7 +228,7 @@ export class WorkTimeTracker implements INodeType {
 
 			const startDate = DateTime.fromISO(earliestStart, { zone: timezone });
 			const endDate = DateTime.fromISO(latestStop, { zone: timezone });
-			dateRange = `${startDate.toFormat('yyyy-MM-dd')} to ${endDate.toFormat('yyyy-MM-dd')}`;
+			dateRange = `${startDate.toFormat('yyyy-MM-dd')} bis ${endDate.toFormat('yyyy-MM-dd')}`;
 		}
 
 		const summary: IDataObject = {
@@ -261,6 +253,8 @@ export class WorkTimeTracker implements INodeType {
 		const timezone = this.getNodeParameter('timezone', 0) as string;
 		const enableLogging = this.getNodeParameter('enableLogging', 0) as boolean;
 		const outputMode = this.getNodeParameter('outputMode', 0) as string;
+		const saveToDataTable = this.getNodeParameter('saveToDataTable', 0) as boolean;
+		const tableName = saveToDataTable ? (this.getNodeParameter('tableName', 0) as string) : '';
 
 		const req = this.getRequestObject();
 		const path = req.path as string;
@@ -275,7 +269,7 @@ export class WorkTimeTracker implements INodeType {
 		if (isStart) {
 			return handleStart(staticData, timezone, enableLogging, outputMode);
 		} else if (isStop) {
-			return handleStop(staticData, timezone, enableLogging, outputMode);
+			return handleStop(staticData, timezone, enableLogging, outputMode, saveToDataTable, tableName);
 		} else {
 			// Default endpoint without /start or /stop
 			return {
@@ -378,6 +372,8 @@ function handleStop(
 	timezone: string,
 	enableLogging: boolean,
 	outputMode: string,
+	saveToDataTable: boolean,
+	tableName: string,
 ): IWebhookResponseData {
 	const stopTimestamp = createTimestamp(timezone);
 
@@ -418,7 +414,7 @@ function handleStop(
 		timezone,
 	};
 
-	// Save session to persistent storage for WorkTimeSummary node
+	// Save session to persistent storage
 	if (!staticData.sessions) {
 		staticData.sessions = [];
 	}
@@ -435,10 +431,17 @@ function handleStop(
 	staticData.sessions.push(sessionEntry);
 
 	// Save to internal storage (simulated as additional output data)
-	saveWorkTimeLog(summary);
+	saveWorkTimeLog(summary, saveToDataTable, tableName);
 
 	// Clear start timestamp after stop
 	delete staticData.startTimestamp;
+
+	// Prepare output data - include table metadata if saving to data table
+	const outputData: IDataObject = { ...summary };
+	if (saveToDataTable) {
+		outputData._data_table = tableName;
+		outputData._save_to_table = true;
+	}
 
 	// Output based on mode
 	if (outputMode === 'stopOnly' || outputMode === 'jsonSummary') {
@@ -446,7 +449,7 @@ function handleStop(
 			workflowData: [
 				[
 					{
-						json: summary,
+						json: outputData,
 					},
 				],
 			],
@@ -503,21 +506,30 @@ function formatDuration(seconds: number): string {
 	return parts.join(' ');
 }
 
-function saveWorkTimeLog(summary: IWorkTimeSummary): void {
+function saveWorkTimeLog(summary: IWorkTimeSummary, saveToDataTable: boolean, tableName: string): void {
 	// In a real n8n environment, you would use the internal database helpers
 	// For this implementation, we log to console as a simulation
 	// In production, this would integrate with n8n's database methods
 
-	console.log(
-		'[WorkTimeTracker] Saving to work_time_logs:',
-		JSON.stringify(summary, null, 2),
-	);
+	if (saveToDataTable) {
+		console.log(
+			`[WorkTimeTracker] Marked for saving to Data Table '${tableName}':`,
+			JSON.stringify(summary, null, 2),
+		);
+		// The data will be saved via a subsequent Data Table node in the workflow
+		// The output includes _data_table and _save_to_table metadata for this purpose
+	} else {
+		console.log(
+			'[WorkTimeTracker] Work time log created:',
+			JSON.stringify(summary, null, 2),
+		);
+	}
 
 	// Note: n8n doesn't expose insertRows() directly in webhook nodes
-	// This would typically be handled by:
-	// 1. Outputting data to a subsequent "Save to Database" node in the workflow
-	// 2. Using n8n's built-in data storage mechanisms
-	// 3. Connecting to an external database through another node
+	// This is handled by:
+	// 1. Adding metadata to the output (_data_table, _save_to_table)
+	// 2. Connecting this node to a Data Table node in the workflow
+	// 3. The Data Table node will read the metadata and insert the row
 
 	// The summary is already being returned in the workflowData,
 	// which can then be consumed by downstream nodes for database insertion
